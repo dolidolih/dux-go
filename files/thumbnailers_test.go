@@ -68,7 +68,7 @@ func TestLoadThumbnailersPrefersDataHomeAndSkipsMissingTools(t *testing.T) {
 	writeThumbnailerEntry(t, systemDir, "missing", "[Thumbnailer Entry]\nTryExec=/nonexistent/tool\nExec=/nonexistent/tool %i %o\nMimeType=application/x-missing;\n")
 	writeThumbnailerEntry(t, systemDir, "absent-exec", "[Thumbnailer Entry]\nExec=/nonexistent/other %i %o\nMimeType=application/x-absent;\n")
 
-	set := &thumbnailers{byMime: map[string]thumbnailer{}}
+	set := &thumbnailers{byMime: map[string][]thumbnailer{}}
 	set.loadDirs()
 
 	mp4, ok := set.lookup("video/mp4")
@@ -200,6 +200,35 @@ func TestBwrapArgsBindInputReadOnlyAndOutputDir(t *testing.T) {
 	assert.Contains(t, joinArgs(args), "--unshare-all --die-with-parent")
 	assert.Contains(t, joinArgs(args), "--clearenv")
 	assert.NotContains(t, joinArgs(args), "--bind /home/me ")
+}
+
+func TestExternalThumbnailerFallsBackToNextCandidate(t *testing.T) {
+	homeDir, systemDir := isolatedThumbnailerDirs(t)
+	fixture := filepath.Join(t.TempDir(), "frame.png")
+	writeTestPNG(t, fixture, 200, 100)
+
+	broken := filepath.Join(t.TempDir(), "broken-tool")
+	writeScript(t, broken, "exit 1")
+	working := filepath.Join(t.TempDir(), "working-tool")
+	writeScript(t, working, `cp "`+fixture+`" "$2"`)
+
+	writeThumbnailerEntry(t, homeDir, "broken", "[Thumbnailer Entry]\nExec="+broken+" %i %o %s\nMimeType=application/x-fallback;\n")
+	writeThumbnailerEntry(t, systemDir, "working", "[Thumbnailer Entry]\nExec="+working+" %i %o %s\nMimeType=application/x-fallback;\n")
+
+	svc := NewService(&fakeBus{}, t.TempDir(), nil)
+	t.Cleanup(svc.Close)
+	svc.thumbs.bwrap = ""
+
+	source := filepath.Join(t.TempDir(), "doc.fallback")
+	require.NoError(t, os.WriteFile(source, []byte("x"), 0o644))
+	entry, err := svc.Stat(source)
+	require.NoError(t, err)
+	entry.Mime = "application/x-fallback"
+
+	dst, err := svc.thumbs.Generate(entry, "normal")
+	require.NoError(t, err)
+	assert.Equal(t, image.Point{X: 128, Y: 64}, pngSize(t, dst))
+	assert.False(t, svc.thumbs.Failed(source, entry.MtimeMs))
 }
 
 func joinArgs(args []string) string {

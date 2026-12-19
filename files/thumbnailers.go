@@ -29,11 +29,11 @@ type thumbJob struct {
 }
 
 type thumbnailers struct {
-	byMime map[string]thumbnailer
+	byMime map[string][]thumbnailer
 }
 
 func loadThumbnailers() *thumbnailers {
-	set := &thumbnailers{byMime: map[string]thumbnailer{}}
+	set := &thumbnailers{byMime: map[string][]thumbnailer{}}
 	set.loadDirs()
 	set.addBuiltins()
 	return set
@@ -93,10 +93,12 @@ func (t *thumbnailers) addEntry(keys map[string]string, userInstalled bool) {
 }
 
 func (t *thumbnailers) add(mime string, tool thumbnailer) {
-	if _, taken := t.byMime[mime]; taken {
-		return
+	for _, existing := range t.byMime[mime] {
+		if existing.argv[0] == tool.argv[0] {
+			return
+		}
 	}
-	t.byMime[mime] = tool
+	t.byMime[mime] = append(t.byMime[mime], tool)
 }
 
 func (t *thumbnailers) addBuiltins() {
@@ -110,11 +112,37 @@ func (t *thumbnailers) addBuiltins() {
 }
 
 func (t *thumbnailers) lookup(mime string) (thumbnailer, bool) {
-	if tool, ok := t.byMime[mime]; ok {
-		return tool, true
+	tools := t.candidates(mime)
+	if len(tools) == 0 {
+		return thumbnailer{}, false
 	}
-	tool, ok := t.byMime[mediaType(mime)+"/*"]
-	return tool, ok
+	return tools[0], true
+}
+
+func (t *thumbnailers) candidates(mime string) []thumbnailer {
+	exact := t.byMime[mime]
+	wild := t.byMime[mediaType(mime)+"/*"]
+	if len(wild) == 0 {
+		return exact
+	}
+	if len(exact) == 0 {
+		return wild
+	}
+	out := make([]thumbnailer, 0, len(exact)+len(wild))
+	out = append(out, exact...)
+	for _, candidate := range wild {
+		seen := false
+		for _, existing := range exact {
+			if existing.argv[0] == candidate.argv[0] {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, candidate)
+		}
+	}
+	return out
 }
 
 func (t *thumbnailers) mediaKinds() []string {

@@ -138,10 +138,20 @@ func (t *Thumbs) Generate(e Entry, size string) (string, error) {
 }
 
 func (t *Thumbs) render(e Entry, bound int) (image.Image, error) {
-	tool, ok := t.tools.lookup(e.Mime)
+	var lastErr error
+	for _, tool := range t.tools.candidates(e.Mime) {
+		if nativeImages[e.Mime] && !tool.userInstalled {
+			continue
+		}
+		img, err := t.external(e, tool, bound)
+		if err == nil {
+			return img, nil
+		}
+		lastErr = err
+	}
 	switch {
-	case ok && (tool.userInstalled || !nativeImages[e.Mime]):
-		return t.external(e, tool, bound)
+	case lastErr != nil:
+		return nil, lastErr
 	case !nativeImages[e.Mime]:
 		return nil, errors.New("no thumbnailer for " + e.Mime)
 	case e.Size > imageSizeCap:
